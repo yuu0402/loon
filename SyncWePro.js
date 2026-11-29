@@ -89,6 +89,57 @@
       }));
     }
 
+    function looksLikeRoom(object) {
+      if (own(object, "room_id") || own(object, "room_id_str") || own(object, "room_code") || own(object, "roomCode")) return true;
+      if (own(object, "room_name") || own(object, "roomName")) return true;
+      return own(object, "id") && own(object, "expires_at") &&
+        (own(object, "name") || own(object, "max_members") || own(object, "owner_id"));
+    }
+
+    function unlockRoom(object) {
+      if (!looksLikeRoom(object)) return;
+      var changed = false;
+      var before = JSON.stringify({
+        expires_at: object.expires_at,
+        expires: object.expires,
+        is_trial: object.is_trial,
+        is_free: object.is_free
+      });
+
+      // Permanent rooms have no expiry. Only touch room-shaped objects:
+      // OAuth access-token responses also contain expires_at and must stay intact.
+      if (own(object, "expires_at") && object.expires_at !== null) {
+        object.expires_at = null;
+        changed = true;
+      }
+      if (own(object, "expires") && typeof object.expires === "string") {
+        object.expires = null;
+        changed = true;
+      }
+      ["is_trial", "is_free", "free"].forEach(function (key) {
+        if (own(object, key) && typeof object[key] === "boolean" && object[key]) {
+          object[key] = false;
+          changed = true;
+        }
+      });
+      ["permanent", "is_permanent"].forEach(function (key) {
+        if (own(object, key) && typeof object[key] === "boolean" && !object[key]) {
+          object[key] = true;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        patched += 1;
+        log("room before=" + before + "; after=" + JSON.stringify({
+          expires_at: object.expires_at,
+          expires: object.expires,
+          is_trial: object.is_trial,
+          is_free: object.is_free
+        }));
+      }
+    }
+
     function walk(value) {
       if (!value || typeof value !== "object") return;
       if (Array.isArray(value)) {
@@ -96,6 +147,7 @@
         return;
       }
       unlock(value, false);
+      unlockRoom(value);
       Object.keys(value).forEach(function (key) {
         var child = value[key];
         if (child && typeof child === "object") walk(child);
