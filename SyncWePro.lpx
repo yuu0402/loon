@@ -6,7 +6,8 @@
 #!date=2026-11-29
 
 [Script]
-http-response ^https://api\.syncwe\.top/(?:users/me(?:/profile)?|token|register|auth/refresh|api/vip/info)(?:\?.*)?$ script-path=https://raw.githubusercontent.com/yuu0402/loon/main/SyncWePro.js, requires-body=true, timeout=30, enable=true, tag=SyncWe 终身会员, argument=debug={debug}
+http-response ^https://api\.syncwe\.top/(?:users/me(?:/profile)?/?|token|register|auth/refresh|api/vip/info)(?:\?.*)?$ script-path=https://raw.githubusercontent.com/yuu0402/loon/main/SyncWePro.js, requires-body=true, timeout=30, enable=true, tag=SyncWe 终身会员, argument=debug={debug}
+http-response ^https://api\.syncwe\.top/(?:rooms(?:_new)?|room/active|api/social/users)(?:[/?].*)?$ script-path=https://raw.githubusercontent.com/yuu0402/loon/main/SyncWePro.js, requires-body=true, timeout=30, enable=true, tag=SyncWe 房间会员状态, argument=debug={debug}
 
 [Mitm]
 hostname = api.syncwe.top

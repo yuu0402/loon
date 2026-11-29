@@ -36,8 +36,13 @@
       return hasOwn.call(object, key);
     }
 
+    function isMembershipType(value) {
+      return typeof value === "string" && /^(NORMAL|NONE|FREE|Z_VIP|EXP_SVIP|SUPER_VIP)$/i.test(value);
+    }
+
     function looksLikeUser(object) {
       if (own(object, "is_vip") || own(object, "vip_expire_at") || own(object, "isVip")) return true;
+      if (own(object, "member_type") && isMembershipType(object.member_type)) return true;
       var identity = own(object, "email") || own(object, "username") || own(object, "userName");
       return identity && (own(object, "id") || own(object, "user_id") || own(object, "nickname"));
     }
@@ -49,12 +54,19 @@
       var before = JSON.stringify({
         is_vip: object.is_vip,
         vip_expire_at: object.vip_expire_at,
-        isVip: object.isVip
+        isVip: object.isVip,
+        vipType: object.vipType,
+        member_type: object.member_type
       });
 
       object.is_vip = true;
       object.isVip = true;
-      if (typeof object.vipType === "string") object.vipType = "permanent";
+      if (typeof object.vipType === "string" || (own(object, "vipType") && object.vipType === null)) {
+        object.vipType = "permanent";
+      }
+      if (own(object, "member_type") && (object.member_type === null || isMembershipType(object.member_type))) {
+        object.member_type = "SUPER_VIP";
+      }
 
       // SyncWe represents a lifetime account with an empty VIP expiry.
       // Preserve non-empty response types so DateTime/integer parsers keep working.
@@ -71,7 +83,9 @@
       log("before=" + before + "; after=" + JSON.stringify({
         is_vip: object.is_vip,
         vip_expire_at: object.vip_expire_at,
-        isVip: object.isVip
+        isVip: object.isVip,
+        vipType: object.vipType,
+        member_type: object.member_type
       }));
     }
 
