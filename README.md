@@ -1,6 +1,6 @@
 # yuu0402/loon
 
-Loon 插件与脚本集合。目前两套，共用同一个 `$persistentStore` 键 `pingme_accounts_v1`，互相对得上。
+Loon 插件与脚本集合。PingMe 与 WeTalk 共用同一个 `$persistentStore` 键 `pingme_accounts_v1`，互相对得上；SyncWe 为独立解锁插件。
 
 | 文件 | 作用 |
 |---|---|
@@ -66,3 +66,24 @@ cron "30 8,20 * * *" script-path=https://raw.githubusercontent.com/yuu0402/loon/
 - 用法：启用插件 → 打开 WeTalk App 触发余额查询 → 收「✅ 新账号已入库」通知 → 每天 8:20/20:20 自动跑
 - 与 PingMe 同门：同款 MD5 签名（SECRET 相同）、同套接口（queryBalanceAndBonus / checkIn / videoBonus）
 - vm 沙箱实测：入库键小写邮箱 ✅、签名 32hex+UTC signDate ✅、任务流 查询→签到→查询→视频→查询 共 5 请求 ✅、通知齐全 ✅
+
+---
+
+## SyncWe 终身会员解锁（2026-11-29 新增）
+
+适配 SyncWe iOS `4.3.3+2050`（`com.watch.syncwe`），原 IPA 无需修改或重装。
+
+Loon → 配置 → 插件 → 添加：
+
+```
+https://raw.githubusercontent.com/yuu0402/loon/main/SyncWePro.lpx
+```
+
+1. 开启 Loon MITM，安装并信任 CA 证书。
+2. 启用 `SyncWe 终身会员解锁` 插件，脚本通过远程 URL 自动加载。
+3. 彻底结束 SyncWe 后台进程后重开，登录账号并进入「我的 / 会员中心」刷新资料。
+4. 没生效时打开插件的「调试日志」，重进会员中心并在 Loon 日志筛选 `SyncWePro`。
+
+脚本改写用户资料中的 `is_vip`、`isVip`、字符串型 `vipType=permanent` 与 `vip_expire_at`；空到期时间按终身会员处理，非空日期或时间戳保留原数据类型。覆盖 `/users/me`、资料更新、登录、刷新令牌及会员信息响应，不含用户对象的令牌、套餐和错误响应保持原样。
+
+验证：JavaScript 语法检查通过，六种响应回归通过。未使用私人登录态做实机验收；建房、云收藏、情侣空间等操作仍可能由服务端再次校验会员状态。
