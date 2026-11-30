@@ -1,12 +1,9 @@
 #!name=Claude-FiOS 美国家宽
-#!desc=Claude 走 Verizon FiOS 静态住宅 IP（108.20.229.173），经 161.97.83.18 中转。出口固定，勿与其他节点混用登录。
+#!desc=Claude 走 Verizon FiOS 静态住宅 IP（108.20.229.173）。先手动添加节点 Claude-FiOS（trojan,161.97.83.18,18890），启用插件时把 PROXY 策略选为该节点。节点链接见仓库 README 或聊天说明。
 #!author=山田小姐
 #!date=2026-11-30
 
-[Proxy]
-Claude-FiOS = Shadowsocks,161.97.83.18,18889,aes-128-gcm,"bd77822922ca378a1c4de3d6"
-
 [Rule]
-DOMAIN-SUFFIX,claude.ai,Claude-FiOS
-DOMAIN-SUFFIX,claude.com,Claude-FiOS
-DOMAIN-SUFFIX,anthropic.com,Claude-FiOS
+DOMAIN-SUFFIX,claude.ai,PROXY
+DOMAIN-SUFFIX,claude.com,PROXY
+DOMAIN-SUFFIX,anthropic.com,PROXY
