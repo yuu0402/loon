@@ -1,9 +1,0 @@
-#!name=Claude-FiOS 美国家宽
-#!desc=Claude 走 Verizon FiOS 静态住宅 IP（108.20.229.173）。先手动添加节点 Claude-FiOS（trojan,161.97.83.18,18890），启用插件时把 PROXY 策略选为该节点。节点链接见仓库 README 或聊天说明。
-#!author=山田小姐
-#!date=2026-11-30
-
-[Rule]
-DOMAIN-SUFFIX,claude.ai,PROXY
-DOMAIN-SUFFIX,claude.com,PROXY
-DOMAIN-SUFFIX,anthropic.com,PROXY
