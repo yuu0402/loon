@@ -1,28 +1,32 @@
-//2026/09/15
+//2026/12/17 Loon 适配版 —— 对齐上游 ZenMoFeiShi wetalk.js 2026-12-17 新版逻辑
 /*
-@Name：WeTalk 自动签到与视频奖励（30.6.3）
-@Based on：TG@ZenMoFiShi
+@Name：WeTalk 每日签到与视频奖励（Loon）
+@Author：怎么肥事 / yuu0402（基于 TG@ZenMoFiShi）
 
-[rewrite_local]
-^https:\/\/api\.wetalkapp\.com\/app\/(?:queryBalanceAndBonus|checkIn|videoBonus) url script-request-header WeTalk_2026-09-15.js
+[Script]
+http-request ^https:\/\/api\.wetalkapp\.com\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo) script-path=wetalk.js, requires-body=false, timeout=60, tag=WeTalk抓包
+http-response ^https:\/\/api\.wetalkapp\.com\/app\/getInviteCode script-path=wetalk.js, requires-body=true, timeout=60, tag=WeTalk邀请码
+cron "55 8 * * *" script-path=wetalk.js, timeout=300, tag=WeTalk签到
 
-[task_local]
-20 8,20 * * * WeTalk_2026-09-15.js, tag=WeTalk签到, enabled=true
-
-[MITM]
+[MitM]
 hostname = api.wetalkapp.com
 */
 
 const scriptName = 'WeTalk';
-const storeKey = 'wetalk_accounts_v1';
+const storeKey = 'wetalk_accounts_v1';        // 与旧版/导出页共用
+const inviterKey = 'wetalk_inviter';
 const SECRET = '0fOiukQq7jXZV2GRi9LGlO';
-const API_HOST = 'api.wetalkapp.com';
-const MAX_VIDEO = 1;
-const VIDEO_FIRST_DELAY = 3000;
-const VIDEO_DELAY = 8000;
-const VIDEO_LIMIT_CODE = 200007;
-const ACCOUNT_GAP = 5000;
-const NETWORK_RETRIES = 1;
+const API_HOST = 'https://api.wetalkapp.com/app/';
+const MAX_VIDEO = 5;
+const VIDEO_GAP = 30000;
+const ACCOUNT_GAP = 3000;
+const NETWORK_RETRIES = 3;
+
+const IOS_VERSIONS = ['17.5.1','17.6.1','17.4.1','17.2.1','16.7.8','17.6','17.3.1','18.0.1','17.1.2','16.6.1'];
+const IOS_SCALES   = ['2.00','3.00','3.00','2.00','3.00'];
+const IPHONE_MODELS= ['iPhone14,3','iPhone13,3','iPhone15,3','iPhone16,1','iPhone14,7','iPhone13,2','iPhone15,2','iPhone12,1'];
+const CFN_VERS     = ['1410.0.3','1494.0.7','1568.100.1','1209.1','1474.0.4','1568.200.2'];
+const DARWIN_VERS  = ['22.6.0','23.5.0','23.6.0','24.0.0','22.4.0'];
 
 function MD5(string) {
   function RotateLeft(lValue, iShiftBits) { return (lValue << iShiftBits) | (lValue >>> (32 - iShiftBits)); }
@@ -103,283 +107,271 @@ function getUTCSignDate() {
   return `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;
 }
 
+function buildUA(baseUA) {
+  return baseUA || 'WeTalk/30.6.4 (com.innovationworks.wetalk; build:28; iOS 18.6.2) Alamofire/5.11.2';
+}
+
 function normalizeHeaderNameMap(headers) {
   const out = {};
   Object.keys(headers || {}).forEach(k => out[k] = headers[k]);
   return out;
 }
 
-function parseQuery(url) {
-  const query = (url.split('?')[1] || '').split('#')[0];
-  const params = {};
+function parseRawQuery(url, body) {
+  let query;
+  if (String(url).indexOf('?') >= 0) {
+    query = String(url).split('?')[1].split('#')[0];
+  } else {
+    query = String(body || '').split('#')[0];
+  }
+  const rawMap = {};
   query.split('&').forEach(pair => {
     if (!pair) return;
     const idx = pair.indexOf('=');
     if (idx < 0) return;
-    const key = safeDecode(pair.slice(0, idx).replace(/\+/g, ' '));
-    const value = safeDecode(pair.slice(idx + 1).replace(/\+/g, ' '));
-    params[key] = value;
+    rawMap[pair.slice(0, idx)] = pair.slice(idx + 1);
   });
-  return params;
+  return rawMap;
 }
 
 function safeDecode(v) {
-  if (v == null) return '';
-  try { return decodeURIComponent(String(v)); } catch (e) { return String(v); }
-}
-
-function emailKeyOf(params) {
-  const email = (params || {}).email;
-  return email ? safeDecode(email).trim().toLowerCase() : '';
-}
-
-function fingerprintOf(params) {
-  const email = emailKeyOf(params);
-  if (email) return email;
-  const drop = { sign:1, signDate:1, timestamp:1, ts:1, nonce:1, random:1, reqTime:1, reqId:1, requestId:1 };
-  const base = Object.keys(params || {}).filter(k => !drop[k]).sort().map(k => `${k}=${params[k]}`).join('&');
-  return 'fp_' + MD5(base).slice(0, 12);
-}
-
-// 兼容老版本：把以 MD5 fingerprint 为 key 的账号迁移成以 email 为 key。
-function migrateStore(store) {
-  if (!store || !store.accounts) return store;
-  const newAccounts = {};
-  const newOrder = [];
-  (store.order || Object.keys(store.accounts)).forEach(oldId => {
-    const acc = store.accounts[oldId];
-    if (!acc) return;
-    if (acc.capture && !acc.capture.params && acc.capture.paramsRaw) {
-      const decoded = {};
-      Object.keys(acc.capture.paramsRaw).forEach(k => decoded[safeDecode(k)] = safeDecode(acc.capture.paramsRaw[k]));
-      acc.capture.params = decoded;
-    }
-    const email = emailKeyOf(acc.capture && (acc.capture.params || acc.capture.paramsRaw));
-    const newId = email || oldId;
-    const prev = newAccounts[newId];
-    if (!prev || (acc.updatedAt || 0) >= (prev.updatedAt || 0)) {
-      newAccounts[newId] = Object.assign({}, acc, { id: newId, email: acc.email || email, alias: acc.alias || email || newId });
-      if (newOrder.indexOf(newId) < 0) newOrder.push(newId);
-    }
-  });
-  store.version = 3;
-  store.accounts = newAccounts;
-  store.order = newOrder;
-  return store;
+  try { return decodeURIComponent(String(v || '').replace(/\+/g, ' ')); } catch (e) { return String(v || ''); }
 }
 
 function loadStore() {
-  const raw = $prefs.valueForKey(storeKey);
-  if (!raw) return { version: 3, accounts: {}, order: [] };
+  const raw = $persistentStore.read(storeKey);
+  if (!raw) return { version: 1, accounts: {}, order: [] };
   try {
     const obj = JSON.parse(raw);
     if (!obj.accounts) obj.accounts = {};
     if (!Array.isArray(obj.order)) obj.order = Object.keys(obj.accounts);
-    return migrateStore(obj);
+    return obj;
   } catch (e) {
-    return { version: 3, accounts: {}, order: [] };
+    return { version: 1, accounts: {}, order: [] };
   }
 }
 
 function saveStore(store) {
-  $prefs.setValueForKey(JSON.stringify(store), storeKey);
+  $persistentStore.write(JSON.stringify(store), storeKey);
 }
 
-function buildSignedParams(capture) {
+function notify(title, body) {
+  console.log(`【${scriptName} 通知】${title}\n${body}`);
+  $notification.post(scriptName, title, body || '');
+}
+
+function bizLog(msg) {
+  console.log(`【${scriptName}】${msg}`);
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+function signedParams(capture, extra) {
   const params = {};
-  const saved = capture.params || capture.paramsRaw || {};
-  const alreadyDecoded = !!capture.params;
-  Object.keys(saved).forEach(k => {
-    if (k !== 'sign' && k !== 'signDate') params[k] = alreadyDecoded ? String(saved[k]) : safeDecode(saved[k]);
+  Object.keys(capture.paramsRaw || {}).forEach(k => {
+    if (k !== 'sign' && k !== 'signDate') params[k] = capture.paramsRaw[k];
   });
+  Object.keys(extra || {}).forEach(k => { params[k] = extra[k]; });
   params.signDate = getUTCSignDate();
   const signBase = Object.keys(params).sort().map(k => `${k}=${params[k]}`).join('&');
   params.sign = MD5(signBase + SECRET);
   return params;
 }
 
-function buildUrl(path, capture) {
-  const params = buildSignedParams(capture);
+function buildUrl(path, capture, extra) {
+  const params = signedParams(capture, extra);
   const qs = Object.keys(params).sort().map(k => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`).join('&');
-  return `https://${API_HOST}/app/${path}?${qs}`;
+  return `${API_HOST}${path}?${qs}`;
 }
 
-function cloneHeaders(headers) {
-  const out = {};
-  Object.keys(headers || {}).forEach(k => out[k] = headers[k]);
-  return out;
-}
-
-function buildHeaders(capture) {
-  const headers = cloneHeaders(capture.headers || {});
-  Object.keys(headers).forEach(k => {
+function buildHeaders(capture, ua) {
+  const headers = {};
+  Object.keys(capture.headers || {}).forEach(k => {
     const lk = k.toLowerCase();
-    if (lk === 'content-length' || lk === 'host' || lk === ':authority' || lk === ':method' || lk === ':path' || lk === ':scheme' || lk === 'connection' || lk === 'proxy-connection' || lk === 'keep-alive' || lk === 'accept-encoding') delete headers[k];
+    if (['content-length','host',':authority',':method',':path',':scheme','connection','proxy-connection','keep-alive','accept-encoding','user-agent'].indexOf(lk) >= 0) return;
+    headers[k] = capture.headers[k];
   });
-  headers['Host'] = API_HOST;
+  headers['Host'] = 'api.wetalkapp.com';
   if (!Object.keys(headers).some(k => k.toLowerCase() === 'accept')) headers['Accept'] = 'application/json';
-  if (!Object.keys(headers).some(k => k.toLowerCase() === 'user-agent') && capture.baseUA) headers['User-Agent'] = capture.baseUA;
+  headers['Accept-Encoding'] = 'identity';
+  headers['User-Agent'] = ua;
   return headers;
 }
 
-function notify(title, body) {
-  console.log(`【${scriptName} 通知】${title}\n${body}`);
-  $notify(scriptName, title, body);
-}
-
-function sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
-}
-
-function runAccount(acc, index, total) {
-  const capture = acc.capture || {};
-  const email = acc.email || emailKeyOf(capture.params || capture.paramsRaw);
-  const tag = `[账号${index+1}/${total} ${acc.alias || email || acc.id}]`;
-  const headers = buildHeaders(capture);
-  const msgs = [`${tag}${email ? `\n📧 ${email}` : ''}`];
-  let initialBalance = null;
-
-  function fetchApi(path, retry) {
-    retry = retry === undefined ? (path === 'queryBalanceAndBonus' ? NETWORK_RETRIES : 0) : retry;
-    return $task.fetch({ url: buildUrl(path, capture), method: 'GET', headers: cloneHeaders(headers), opts: { 'auto-cookie': false } }).catch(err => {
-      const message = (err && (err.error || String(err))) || '';
-      if (retry > 0 && /SSL|SSLSessionState|timeout|timed out|reset|connection|network|stream closed|closed|EOF/i.test(message)) {
-        return sleep(1500).then(() => fetchApi(path, retry - 1));
-      }
-      return Promise.reject(err);
+function httpGet(url, headers) {
+  return new Promise((resolve, reject) => {
+    $httpClient.get({ url, headers }, (error, response, data) => {
+      if (error) return reject(error);
+      resolve({ statusCode: response && response.status, headers: response && response.headers, body: data });
     });
-  }
-
-  function parseResponse(res) {
-    try { return JSON.parse(res.body || '{}'); } catch (e) { return null; }
-  }
-
-  function doVideoLoop(count) {
-    let index = 0;
-    function next() {
-      if (index >= count) return Promise.resolve();
-      const delay = index === 0 ? VIDEO_FIRST_DELAY : VIDEO_DELAY;
-      return sleep(delay).then(() => {
-        index++;
-        return fetchApi('videoBonus').then(res => {
-          const data = parseResponse(res);
-          if (!data) {
-            msgs.push(`❌ 视频${index}：响应解析失败`);
-            return;
-          }
-          if (data.retcode === 0) {
-            const result = data.result || {};
-            msgs.push(`🎬 视频${index}：+${result.bonus == null ? '?' : result.bonus} Coins`);
-            return next();
-          }
-          const message = data.retmsg || `错误 ${data.retcode}`;
-          msgs.push(`⏸ 视频${index}：${message}${data.retcode === VIDEO_LIMIT_CODE ? '（已停止，避免继续触发限流）' : ''}`);
-        }).catch(err => {
-          msgs.push(`❌ 视频${index}：${err.error || String(err) || '请求失败'}`);
-        });
-      });
-    }
-    return next();
-  }
-
-  return fetchApi('queryBalanceAndBonus').then(res => {
-    const data = parseResponse(res);
-    if (!data) throw new Error('查询余额响应解析失败');
-    if (data.retcode !== 0) throw new Error(data.retmsg || `查询失败 ${data.retcode}`);
-    const result = data.result || {};
-    initialBalance = Number(result.balance);
-    msgs.push(`💰 运行前余额：${result.balance} Coins`);
-    if (result.isallowcheckin === false) {
-      msgs.push(`⏭ 签到：${result.notallowcheckinreason || '当前不可签到'}`);
-      return null;
-    }
-    return fetchApi('checkIn').then(checkRes => {
-      const check = parseResponse(checkRes);
-      if (!check) msgs.push('❌ 签到：响应解析失败');
-      else if (check.retcode === 0) msgs.push(`✅ 签到：${((check.result || {}).bonusHint || `+${(check.result || {}).bonus || '?'} Coins`).replace(/\n/g, ' ')}`);
-      else msgs.push(`⚠️ 签到：${check.retmsg || `错误 ${check.retcode}`}`);
-    });
-  }).then(() => fetchApi('queryBalanceAndBonus')).then(res => {
-    const data = parseResponse(res);
-    if (!data || data.retcode !== 0) {
-      msgs.push(`⚠️ 视频资格查询：${data ? (data.retmsg || data.retcode) : '解析失败'}`);
-      return null;
-    }
-    const result = data.result || {};
-    if (result.isallowvideobonus === false) {
-      msgs.push(`⏭ 视频：${result.notallowvideobonusreason || '当前不可领取'}`);
-      return null;
-    }
-    return doVideoLoop(MAX_VIDEO);
-  }).then(() => fetchApi('queryBalanceAndBonus')).then(res => {
-    const data = parseResponse(res);
-    if (data && data.retcode === 0) {
-      const balance = (data.result || {}).balance;
-      msgs.push(`💰 最新余额：${balance} Coins`);
-      if (Number.isFinite(initialBalance) && Number.isFinite(Number(balance))) msgs.push(`📈 本次增加：${(Number(balance) - initialBalance).toFixed(4)} Coins`);
-    }
-    return msgs.join('\n');
-  }).catch(err => {
-    msgs.push(`❌ 异常：${err.error || err.message || String(err)}`);
-    return msgs.join('\n');
   });
 }
 
-if (typeof $request !== 'undefined' && $request) {
-  const params = parseQuery($request.url);
-  const headersMap = normalizeHeaderNameMap($request.headers || {});
-  let baseUA = '';
-  Object.keys(headersMap).forEach(k => { if (k.toLowerCase() === 'user-agent') baseUA = headersMap[k]; });
+// 请求并解析；非 0 retcode 抛错（带 code）
+async function api(capture, headers, path, extra) {
+  let body = null;
+  for (let attempt = 1; attempt <= NETWORK_RETRIES; attempt++) {
+    try {
+      body = (await httpGet(buildUrl(path, capture, extra), headers)).body;
+      break;
+    } catch (err) {
+      lastErr = err;
+      const m = String(err && (err.error || err));
+      if (attempt < NETWORK_RETRIES && /SSL|timeout|timed out|reset|connection|network|stream closed|closed|EOF/i.test(m)) {
+        await sleep(1500);
+        continue;
+      }
+      throw err;
+    }
+  }
+  let obj;
+  try { obj = JSON.parse(body || '{}'); } catch (e) { throw new Error('响应不是 JSON'); }
+  if (obj.retcode !== undefined && obj.retcode !== 0) {
+    const error = new Error(obj.retmsg || '业务请求失败');
+    error.code = obj.retcode;
+    throw error;
+  }
+  return obj.result !== undefined ? obj.result : obj;
+}
 
-  const email = emailKeyOf(params);
-  if (!email) {
-    notify('⚠️ 抓取失败', '请求里未取到 email 参数，无法识别账号。请确认已登录后再触发抓包。');
-    $done({});
+function amountOf(result, fallback) {
+  if (result.bonus !== undefined) return result.bonus;
+  if (result.checkinbonus !== undefined) return result.checkinbonus;
+  if (result.videobonus !== undefined) return result.videobonus;
+  return fallback;
+}
+
+async function runAccount(acc, index, total) {
+  const tag = `[账号${index+1}/${total} ${acc.alias || acc.id}]`;
+  const ua = buildUA(acc.baseUA);
+  const headers = buildHeaders(acc.capture || {}, ua);
+  const capture = acc.capture || {};
+  const msgs = [tag];
+  bizLog(`👤 ${tag} 开始`);
+
+  const before = await api(capture, headers, 'queryBalanceAndBonus');
+  bizLog(`💰 ${tag} 余额：${before.balance} Coins`);
+  msgs.push(`💰 余额：${before.balance} Coins`);
+
+  if (before.isallowcheckin) {
+    try {
+      const r = await api(capture, headers, 'checkIn');
+      const text = `签到成功，+${amountOf(r, before.checkinbonus)} Coins`;
+      bizLog(`✅ ${tag} ${text}`);
+      msgs.push(`✅ ${text}`);
+    } catch (e) {
+      bizLog(`⚠️ ${tag} 签到：${e.message}`);
+      msgs.push(`⚠️ 签到：${e.message}`);
+    }
   } else {
+    bizLog(`⏭️ ${tag} 签到：${before.notallowcheckinreason || '今日已完成'}`);
+    msgs.push(`⏭️ 签到：${before.notallowcheckinreason || '今日已完成'}`);
+  }
+
+  let videoOK = 0, videoCoins = 0;
+  if (before.isallowvideobonus === false) {
+    bizLog(`⏭️ ${tag} 视频：${before.notallowvideobonusreason || '当前不可领取，跳过'}`);
+    msgs.push(`⏭️ 视频：${before.notallowvideobonusreason || '当前不可领取，跳过'}`);
+  } else {
+    for (let i = 1; i <= MAX_VIDEO; i++) {
+      if (i > 1) await sleep(VIDEO_GAP);
+      else await sleep(1500);
+      try {
+        const r = await api(capture, headers, 'videoBonus');
+        const amount = Number(amountOf(r, before.videobonus)) || 0;
+        videoOK++; videoCoins += amount;
+        bizLog(`🎬 ${tag} 视频 ${i}/${MAX_VIDEO}：+${amount} Coins`);
+        msgs.push(`🎬 视频 ${i}/${MAX_VIDEO}：+${amount} Coins`);
+      } catch (e) {
+        bizLog(`⏸️ ${tag} 视频 ${i}/${MAX_VIDEO}：${e.message}`);
+        msgs.push(`⏸ 视频 ${i}/${MAX_VIDEO}：${e.message}`);
+        break;
+      }
+    }
+    msgs.push(`📊 视频合计：成功 ${videoOK}/${MAX_VIDEO}，+${videoCoins.toFixed(4)} Coins`);
+  }
+
+  const code = $persistentStore.read(inviterKey) || '';
+  if (before.canSetInviter && code) {
+    try {
+      await api(capture, headers, 'setInviter', { inviteCode: code });
+      msgs.push('🎁 邀请码：回填成功');
+    } catch (e) {
+      msgs.push(`🎁 邀请码：${e.message}`);
+    }
+  }
+
+  try {
+    const after = await api(capture, headers, 'queryBalanceAndBonus');
+    const delta = Number(after.balance) - Number(before.balance);
+    bizLog(`🏁 ${tag} 完成：${after.balance} Coins（${delta >= 0 ? '+' : ''}${delta.toFixed(4)}）`);
+    const bal = Number(after.balance);
+    msgs.push(`💰 最新余额：${Number.isFinite(bal) ? bal.toFixed(4) : after.balance} Coins（${delta >= 0 ? '+' : ''}${Number(delta || 0).toFixed(4)}）`);
+  } catch (e) {
+    bizLog(`❌ ${tag} 收尾查询失败：${e.message}`);
+  }
+  return msgs.join('\n');
+}
+
+async function runTask() {
+  const store = loadStore();
+  const ids = (store.order || []).filter(id => store.accounts[id]);
+  if (!ids.length) {
+    notify('⚠️ 未抓到任何账号', '打开 WeTalk App 进入「我的」页，等待余额加载完成以获取 CK');
+    return;
+  }
+  const output = [];
+  for (let i = 0; i < ids.length; i++) {
+    const acc = store.accounts[ids[i]];
+    try {
+      output.push(await runAccount(acc, i, ids.length));
+    } catch (e) {
+      output.push(`[账号${i+1}/${ids.length} ${acc.alias || acc.id}]\n❌ 失败：${e.message}\n请冷启动 App 并重新进入「我的」页更新 CK`);
+    }
+    if (i + 1 < ids.length) await sleep(ACCOUNT_GAP);
+  }
+  notify(`执行完成（${ids.length} 个账号）`, output.join('\n——————\n'));
+}
+
+if (typeof $response !== 'undefined' && $response) {
+  try {
+    const obj = JSON.parse($response.body || '{}');
+    const code = obj && obj.result && obj.result.inviteCode;
+    if (code && $persistentStore.read(inviterKey) !== code) {
+      $persistentStore.write(code, inviterKey);
+      notify('邀请码已保存', '允许绑定邀请人的账号会在任务中自动回填');
+    }
+  } catch (e) { console.log(`[WeTalk] 邀请码解析失败：${e}`); }
+  $done({});
+} else if (typeof $request !== 'undefined' && $request) {
+  try {
+    const paramsRaw = parseRawQuery($request.url, $request.body);
+    const headersMap = normalizeHeaderNameMap($request.headers || {});
+    let baseUA = '';
+    Object.keys(headersMap).forEach(k => { if (k.toLowerCase() === 'user-agent') baseUA = headersMap[k]; });
+    const email = safeDecode(paramsRaw.email || '');
+    if (!paramsRaw.callpin || !paramsRaw.uniquedeviceid || !email) throw new Error('缺少账号、设备或邮箱参数');
     const store = loadStore();
-    const accId = email; // 以邮箱作为账号唯一标识
-    const now = Date.now();
+    const accId = email;
     const existed = !!store.accounts[accId];
     const alias = existed ? (store.accounts[accId].alias || email) : email;
-
+    const now = Date.now();
     store.accounts[accId] = {
       id: accId,
-      email: email,
       alias,
+      email,
       baseUA,
-      capture: { url: $request.url, params, headers: headersMap, baseUA },
+      capture: { url: $request.url, paramsRaw, headers: headersMap },
       createdAt: existed ? store.accounts[accId].createdAt : now,
       updatedAt: now
     };
     if (!existed) store.order.push(accId);
     saveStore(store);
-
-    const total = store.order.length;
-    notify(existed ? '🔄 账号参数已更新' : '✅ 新账号已入库', `${email}\n当前账号总数：${total}`);
-    console.log(`【${scriptName}】${existed ? 'update' : 'add'} account ${email}`);
-    $done({});
+    notify(existed ? '🔄 CK 已更新' : '✅ 新账号已入库', `${alias}\n账号数：${store.order.length}\n原始请求头：已保存`);
+  } catch (e) {
+    notify('CK 获取失败', e.message || String(e));
   }
+  $done({});
 } else {
-  const store = loadStore();
-  const ids = store.order.filter(id => store.accounts[id]);
-  if (!ids.length) {
-    notify('⚠️ 未抓到任何账号', '请先打开 WeTalk 触发抓包');
-    $done();
-  } else {
-    const total = ids.length;
-    const results = [];
-    let chain = Promise.resolve();
-    ids.forEach((id, idx) => {
-      chain = chain.then(() => runAccount(store.accounts[id], idx, total))
-        .then(text => { results.push(text); })
-        .then(() => idx < ids.length - 1 ? sleep(ACCOUNT_GAP) : null);
-    });
-    chain.then(() => {
-      notify(`🎉 全部完成 (${total}个账号)`, results.join('\n———\n'));
-      $done();
-    }).catch(err => {
-      notify('❌ 任务异常', results.join('\n———\n') + '\n' + (err.error || String(err)));
-      $done();
-    });
-  }
+  runTask().then(() => $done(), () => $done());
 }
