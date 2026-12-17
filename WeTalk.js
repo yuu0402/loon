@@ -4,7 +4,7 @@
 @Author：怎么肥事 / yuu0402（基于 TG@ZenMoFiShi）
 
 [Script]
-http-request ^https:\/\/api\.wetalkapp\.com\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo) script-path=wetalk.js, requires-body=false, timeout=60, tag=WeTalk抓包
+http-request ^https:\/\/api\.wetalkapp\.com\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo) script-path=wetalk.js, requires-body=true, timeout=60, tag=WeTalk抓包
 http-response ^https:\/\/api\.wetalkapp\.com\/app\/getInviteCode script-path=wetalk.js, requires-body=true, timeout=60, tag=WeTalk邀请码
 cron "55 8 * * *" script-path=wetalk.js, timeout=300, tag=WeTalk签到
 
