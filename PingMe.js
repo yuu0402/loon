@@ -4,7 +4,7 @@
 @Author：怎么肥事 / yuu0402（基于 TG@ZenMoFiShi）
 
 [Script]
-http-request ^https:\/\/api\.pingmeapp\.net\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo) script-path=pingme.js, requires-body=false, timeout=60, tag=PingMe抓包
+http-request ^https:\/\/api\.pingmeapp\.net\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo) script-path=pingme.js, requires-body=true, timeout=60, tag=PingMe抓包
 http-response ^https:\/\/api\.pingmeapp\.net\/app\/getInviteCode script-path=pingme.js, requires-body=true, timeout=60, tag=PingMe邀请码
 cron "25 8 * * *" script-path=pingme.js, timeout=300, tag=PingMe签到
 
